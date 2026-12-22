@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#181c24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Recovery">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Muscle Recovery</title>
+<style>
+  :root { --bg:#181c24; --card:#222733; --line:#2f3646; --text:#e8ecf4; --dim:#8b95aa;
+          --ok:#5eeaa0; --mid:#f5c451; --low:#ff7a6b; --accent:#6aa9ff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.4 -apple-system,system-ui,sans-serif;
+         padding:env(safe-area-inset-top) 0 calc(70px + env(safe-area-inset-bottom)); }
+  main { max-width:560px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:8px 0 14px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:22px 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:8px; }
+  .row { display:flex; align-items:center; gap:10px; }
+  .grow { flex:1; min-width:0; }
+  .dim { color:var(--dim); font-size:13px; }
+  .bar { height:6px; background:var(--line); border-radius:3px; margin-top:8px; overflow:hidden; }
+  .bar > i { display:block; height:100%; border-radius:3px; }
+  .pct { font-variant-numeric:tabular-nums; font-weight:600; }
+  button { font:inherit; color:var(--text); background:var(--line); border:0; border-radius:10px; padding:10px 14px; }
+  button.primary { background:var(--accent); color:#0b1220; font-weight:600; width:100%; padding:14px; margin-top:12px; }
+  button.small { padding:6px 10px; font-size:13px; }
+  button.danger { color:var(--low); }
+  nav { position:fixed; left:0; right:0; bottom:0; display:flex; background:var(--card); border-top:1px solid var(--line);
+        padding-bottom:env(safe-area-inset-bottom); }
+  nav button { flex:1; background:none; border-radius:0; padding:14px 0; color:var(--dim); font-size:14px; }
+  nav button.on { color:var(--accent); font-weight:600; }
+  .chip { display:inline-block; }
+  .pick { padding:12px 14px; }
+  .pick.sel { border-color:var(--accent); }
+  input[type=range] { width:100%; margin:10px 0 0; }
+  input[type=number], input[type=datetime-local] { font:inherit; color:var(--text); background:var(--bg);
+        border:1px solid var(--line); border-radius:8px; padding:8px; width:100%; }
+  input[type=number] { width:90px; text-align:right; }
+  .hide { display:none; }
+  .body { width:100%; max-width:440px; display:block; margin:0 auto 6px; user-select:none; -webkit-user-select:none; }
+  .body .base { fill:#1f2430; stroke:#2f3646; stroke-width:1; }
+  .body .m path { fill:var(--mf,#2c3447); fill-opacity:var(--mo,1); stroke:#46506a; stroke-width:1; stroke-linejoin:round; transition:fill .15s; }
+  .body .m[data-pick] { cursor:pointer; }
+  .body text { fill:var(--dim); font-size:11px; letter-spacing:.12em; text-anchor:middle; }
+  .fb { display:flex; gap:8px; margin-top:10px; }
+  .fb button { flex:1; font-size:13px; padding:8px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+
+<script>
+// ---------- Model ----------
+const MUSCLES = [
+  ['chest','Chest',72], ['lats','Lats',72], ['upback','Upper back / traps',60], ['fdelts','Front delts',48], ['sdelts','Side delts',48], ['rdelts','Rear delts',48],
+  ['biceps','Biceps',48], ['triceps','Triceps',48], ['forearms','Forearms',36], ['abs','Abs',36],
+  ['lowback','Lower back',72], ['glutes','Glutes',72], ['quads','Quads',84], ['hams','Hamstrings',84], ['calves','Calves',48]
+];
+const NAME = Object.fromEntries(MUSCLES.map(m => [m[0], m[1]]));
+const DEFAULT_BASE = Object.fromEntries(MUSCLES.map(m => [m[0], m[2]]));
+const H = 3600e3;
+const EXP = 0.7;        // recovery time grows sub-linearly with exertion
+const MIN_HOURS = 12;   // even a light session needs some recovery
+const LEARN = 0.3;      // how fast feedback moves the base estimate
+
+// Predicted recovery hours for a muscle after training at `exertion` (0-100).
+const recoveryHours = (base, exertion) => Math.max(MIN_HOURS, base * Math.pow(exertion / 100, EXP));
+// Inverse: what base would have made `hours` the correct recovery time at this exertion?
+const impliedBase = (hours, exertion) => hours / Math.pow(exertion / 100, EXP);
+
+// ---------- Storage ----------
+const KEY = 'recovery-tracker-v1';
+let state = load();
+function load() {
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.sessions) return migrate({ base: {}, ...s }); } catch (e) {}
+  return { sessions: [], base: {} };
+}
+// Older data had a single 'shoulders' group; split it into the three delt heads.
+function migrate(d) {
+  const DELTS = ['fdelts', 'sdelts', 'rdelts'];
+  const split = o => { if (o && 'shoulders' in o) { for (const k of DELTS) if (!(k in o)) o[k] = o.shoulders; delete o.shoulders; } };
+  for (const s of d.sessions) { split(s.muscles); split(s.fb); }
+  split(d.base);
+  return d;
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+const baseOf = m => state.base[m] ?? DEFAULT_BASE[m];
+
+// Most recent session containing each muscle -> {ts, exertion, sessionId, fb}
+function lastTrained() {
+  const out = {};
+  for (const s of [...state.sessions].sort((a, b) => a.ts - b.ts))
+    for (const [m, e] of Object.entries(s.muscles)) out[m] = { ts: s.ts, exertion: e, id: s.id, fb: (s.fb || {})[m] };
+  return out;
+}
+
+function status(m, last, now) {
+  const l = last[m];
+  if (!l) return { m, ready: 1, never: true, elapsed: Infinity, left: 0 };
+  const total = recoveryHours(baseOf(m), l.exertion) * H;
+  const elapsed = now - l.ts;
+  return { m, l, ready: Math.min(1, elapsed / total), elapsed, left: Math.max(0, total - elapsed), total };
+}
+
+// ---------- Helpers ----------
+const $ = s => document.querySelector(s);
+const fmtDur = ms => {
+  const h = ms / H;
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + 'm';
+  if (h < 48) return Math.round(h) + 'h';
+  return Math.round(h / 24 * 10) / 10 + 'd';
+};
+const colorFor = r => r >= 1 ? 'var(--ok)' : r >= .6 ? 'var(--mid)' : 'var(--low)';
+const toLocalInput = ts => { const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- Body diagram ----------
+// Each figure is drawn in a 200x360 box (centre x=100). Left-side shapes are mirrored for the right side.
+const pair = d => `<path d="${d}"/><path d="${d}" transform="translate(200 0) scale(-1 1)"/>`;
+const BASE = `<circle cx="100" cy="26" r="15"/><rect x="93" y="40" width="14" height="12"/>
+  <path d="M68 56 Q100 48 132 56 L128 112 L124 168 L76 168 L72 112 Z"/>
+  ${pair('M56 60 L68 58 L64 112 L50 110 Z')}${pair('M50 112 L64 114 L58 168 L44 164 Z')}
+  ${pair('M75 168 L100 168 L97 346 L80 346 Z')}`;
+const DELT_IN = 'M63 57 Q68 55 72 58 L72 82 Q66 85 62 82 Z';   // front (front view) / rear (back view)
+const DELT_OUT = 'M55 60 Q59 56 63 57 L62 82 Q57 81 53 76 Z';  // side delt, visible from both views
+const ARM = 'M53 82 L68 86 L65 110 L51 108 Z';
+const FOREARM = 'M50 114 L64 116 L58 166 L45 162 Z';
+const CALF_B = 'M79 256 L97 256 Q98 300 92 340 L83 340 Q77 300 79 256 Z';
+const FRONT = {
+  chest: pair('M72 60 Q98 57 99 62 L99 88 Q85 97 72 86 Z'),
+  fdelts: pair(DELT_IN), sdelts: pair(DELT_OUT), biceps: pair(ARM), forearms: pair(FOREARM),
+  abs: `<path d="M87 92 L113 92 L111 150 L89 150 Z"/>`,
+  quads: pair('M76 172 L99 172 L96 248 L78 248 Z'),
+  calves: pair('M79 256 L96 256 L93 340 L82 340 Z'),
+};
+const BACK = {
+  upback: pair('M99 48 L84 52 L70 58 L76 80 L99 98 Z'),
+  lats: pair('M74 86 L99 104 L99 140 L83 136 L75 110 Z'),
+  rdelts: pair(DELT_IN), sdelts: pair(DELT_OUT), triceps: pair(ARM), forearms: pair(FOREARM),
+  lowback: pair('M84 142 L99 142 L99 168 L86 168 Z'),
+  glutes: pair('M76 170 L99 170 L99 205 Q84 213 76 200 Z'),
+  hams: pair('M77 209 L99 209 L96 250 L79 250 Z'),
+  calves: pair(CALF_B),
+};
+// styleFn(muscleId) -> inline style string; pickable adds tap targets.
+function bodySvg(styleFn, pickable) {
+  const fig = (shapes, dx, label) => `<g transform="translate(${dx} 0)"><g class="base">${BASE}</g>
+    ${Object.entries(shapes).map(([k, p]) =>
+      `<g class="m" data-muscle="${k}" ${pickable ? `data-pick="${k}"` : ''} style="${styleFn(k)}">${p}</g>`).join('')}
+    <text x="100" y="368">${label}</text></g>`;
+  return `<svg class="body" viewBox="0 0 400 376" role="img" aria-label="Body diagram">${fig(FRONT, 0, 'FRONT')}${fig(BACK, 200, 'BACK')}</svg>`;
+}
+// Selected muscles glow in the accent colour; stronger exertion = stronger fill.
+const logStyle = k => k in draft.muscles ? `--mf:var(--accent);--mo:${0.3 + 0.7 * draft.muscles[k] / 100}` : '';
+
+// ---------- Views ----------
+let tab = 'train';
+let draft = { ts: Date.now(), muscles: {} };
+
+const TABS = [['train', 'Train'], ['log', 'Log'], ['history', 'History'], ['settings', 'Settings']];
+function render() {
+  $('#nav').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
+  $('#app').innerHTML = { train: viewTrain, log: viewLog, history: viewHistory, settings: viewSettings }[tab]();
+}
+
+function viewTrain() {
+  const now = Date.now(), last = lastTrained();
+  const list = MUSCLES.map(m => status(m[0], last, now))
+    .sort((a, b) => (b.ready - a.ready) || (b.elapsed - a.elapsed));
+  if (!state.sessions.length)
+    return `<h1>Train next</h1><div class="card dim">No sessions yet. Log your first workout in the Log tab and the ranking will appear here.</div>`;
+  const ready = list.filter(s => s.ready >= 1), rec = list.filter(s => s.ready < 1);
+  const item = s => {
+    const pct = Math.round(s.ready * 100);
+    const sub = s.never ? 'never trained'
+      : s.ready >= 1 ? `recovered · trained ${fmtDur(s.elapsed)} ago at ${s.l.exertion}`
+      : `ready in ${fmtDur(s.left)} · trained ${fmtDur(s.elapsed)} ago at ${s.l.exertion}`;
+    // feedback buttons only make sense once, for muscles that have a session and no feedback yet
+    const fb = (!s.never && !s.l.fb) ? `<div class="fb">
+        <button data-fb="${s.m}" data-v="ready">Feel recovered</button>
+        <button data-fb="${s.m}" data-v="sore">Still sore</button></div>` : '';
+    return `<div class="card"><div class="row"><div class="grow"><b>${NAME[s.m]}</b><div class="dim">${sub}</div></div>
+      <span class="pct" style="color:${colorFor(s.ready)}">${s.never ? '—' : pct + '%'}</span></div>
+      <div class="bar"><i style="width:${s.never ? 100 : pct}%;background:${colorFor(s.ready)}"></i></div>${fb}</div>`;
+  };
+  const byM = Object.fromEntries(list.map(s => [s.m, s]));
+  const heat = bodySvg(k => byM[k] && !byM[k].never ? `--mf:${colorFor(byM[k].ready)};--mo:.85` : '', false);
+  return `<h1>Train next</h1>${heat}
+    <h2>Ready (${ready.length})</h2>${ready.map(item).join('') || '<div class="dim">Nothing fully recovered yet.</div>'}
+    <h2>Recovering (${rec.length})</h2>${rec.map(item).join('') || '<div class="dim">Everything is recovered.</div>'}
+    <p class="dim">Tap “Feel recovered” or “Still sore” to teach the app your real recovery speed.</p>`;
+}
+
+function viewLog() {
+  const sel = MUSCLES.filter(([k]) => k in draft.muscles);
+  const cards = sel.map(([k, label]) => `<div class="card">
+      <div class="row"><div class="grow"><b>${label}</b></div><span class="pct">${draft.muscles[k]}/100</span>
+        <button class="small" data-pick="${k}" aria-label="Remove ${label}">✕</button></div>
+      <input type="range" min="1" max="100" value="${draft.muscles[k]}" data-slider="${k}"></div>`).join('');
+  const n = sel.length;
+  return `<h1>${draft.editId ? 'Edit workout' : 'Log workout'}</h1>
+    <div class="card"><div class="dim" style="margin-bottom:6px">When</div>
+      <input type="datetime-local" id="when" value="${toLocalInput(draft.ts)}"></div>
+    <h2>Tap the muscles you trained</h2>${bodySvg(logStyle, true)}
+    ${cards || '<div class="dim" style="text-align:center">Nothing selected yet.</div>'}
+    <button class="primary" id="save" ${n ? '' : 'disabled style="opacity:.4"'}>${draft.editId ? 'Save changes' : 'Save workout'} (${n})</button>
+    ${draft.editId ? '<button id="cancel" style="width:100%;margin-top:8px">Cancel</button>' : ''}`;
+}
+
+function viewHistory() {
+  if (!state.sessions.length) return `<h1>History</h1><div class="card dim">Nothing logged yet.</div>`;
+  const rows = [...state.sessions].sort((a, b) => b.ts - a.ts).map(s => `
+    <div class="card"><div class="row"><div class="grow"><b>${new Date(s.ts).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></div>
+      <button class="small" data-edit="${s.id}">Edit</button>
+      <button class="small danger" data-del="${s.id}">Delete</button></div>
+      <div class="dim" style="margin-top:6px">${Object.entries(s.muscles).map(([m, e]) => `${esc(NAME[m] || m)} ${e}`).join(' · ')}</div></div>`).join('');
+  return `<h1>History</h1>${rows}`;
+}
+
+function viewSettings() {
+  const rows = MUSCLES.map(([k, label]) => `<div class="card row"><div class="grow">${label}
+      ${k in state.base ? '<div class="dim">learned</div>' : ''}</div>
+      <input type="number" min="6" max="240" step="1" value="${Math.round(baseOf(k))}" data-base="${k}"><span class="dim">h</span></div>`).join('');
+  return `<h1>Settings</h1>
+    <h2>Recovery time at 100/100 exertion</h2>${rows}
+    <p class="dim">Lower exertion recovers faster (roughly ∝ exertion<sup>0.7</sup>, min ${MIN_HOURS}h). Values update from your feedback; edit by hand any time.</p>
+    <button id="resetbase" class="small">Reset to defaults</button>
+    <h2>Backup</h2>
+    <div class="row"><button id="export" class="grow">Export data</button><button id="import" class="grow">Import data</button></div>
+    <input type="file" id="file" accept="application/json" class="hide">
+    <p class="dim">Data lives only in this browser on this device. Export regularly, and before clearing Safari/Chrome data.</p>
+    <h2>Danger</h2><button id="wipe" class="danger">Delete all data</button>`;
+}
+
+// ---------- Actions ----------
+function giveFeedback(m, v) {
+  const last = lastTrained(), l = last[m];
+  if (!l) return;
+  const elapsedH = (Date.now() - l.ts) / H;
+  // "recovered" -> true recovery time <= elapsed, so use elapsed as the estimate.
+  // "sore"      -> true recovery time is longer than predicted; only ever push the base up.
+  const cur = baseOf(m);
+  let implied = impliedBase(Math.max(elapsedH, MIN_HOURS), l.exertion);
+  if (v === 'sore') implied = Math.max(implied * 1.25, cur * 1.1);
+  state.base[m] = Math.min(240, Math.max(6, cur * (1 - LEARN) + implied * LEARN));
+  const s = state.sessions.find(x => x.id === l.id);
+  (s.fb = s.fb || {})[m] = v;
+  save(); render();
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `recovery-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('[data-tab]')) { tab = t.closest('[data-tab]').dataset.tab; render(); return; }
+  if (t.dataset.fb) return giveFeedback(t.dataset.fb, t.dataset.v);
+  if (t.dataset.edit) {
+    const s = state.sessions.find(x => x.id === t.dataset.edit);
+    if (s) { draft = { ts: s.ts, muscles: { ...s.muscles }, editId: s.id }; tab = 'log'; render(); window.scrollTo(0, 0); }
+    return;
+  }
+  if (t.id === 'cancel') { draft = { ts: Date.now(), muscles: {} }; tab = 'history'; render(); return; }
+  if (t.dataset.del) {
+    if (confirm('Delete this workout?')) { state.sessions = state.sessions.filter(s => s.id !== t.dataset.del); save(); render(); }
+    return;
+  }
+  if (t.id === 'save') {
+    const w = $('#when').value;
+    const ts = w ? new Date(w).getTime() : Date.now();
+    const old = draft.editId && state.sessions.find(x => x.id === draft.editId);
+    if (old) {
+      // keep "recovered/sore" feedback only for muscles whose exertion didn't change
+      const fb = {};
+      for (const [m, v] of Object.entries(old.fb || {})) if (old.muscles[m] === draft.muscles[m]) fb[m] = v;
+      Object.assign(old, { ts, muscles: { ...draft.muscles }, fb });
+    } else {
+      state.sessions.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()), ts, muscles: { ...draft.muscles } });
+    }
+    save(); const edited = !!old; draft = { ts: Date.now(), muscles: {} }; tab = edited ? 'history' : 'train'; render(); return;
+  }
+  if (t.id === 'export') return exportData();
+  if (t.id === 'import') return $('#file').click();
+  if (t.id === 'resetbase') { if (confirm('Reset all recovery times to defaults?')) { state.base = {}; save(); render(); } return; }
+  if (t.id === 'wipe') {
+    if (confirm('Delete ALL workouts and settings? This cannot be undone.')) { state = { sessions: [], base: {} }; save(); render(); }
+    return;
+  }
+  const pick = t.closest('[data-pick]');
+  if (pick && !t.matches('input')) {
+    const k = pick.dataset.pick;
+    if (k in draft.muscles) delete draft.muscles[k]; else draft.muscles[k] = 60;
+    draft.ts = new Date($('#when').value || Date.now()).getTime();
+    render();
+  }
+});
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.slider) {
+    draft.muscles[t.dataset.slider] = +t.value;
+    t.closest('.card').querySelector('.pct').textContent = t.value + '/100'; // no re-render: keeps the drag alive
+    document.querySelectorAll(`.body [data-muscle="${t.dataset.slider}"]`).forEach(g => g.setAttribute('style', logStyle(t.dataset.slider)));
+  }
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.base) {
+    const v = +t.value;
+    if (v >= 6 && v <= 240) { state.base[t.dataset.base] = v; save(); render(); }
+  }
+  if (t.id === 'file' && t.files[0]) {
+    t.files[0].text().then(txt => {
+      try {
+        const d = JSON.parse(txt);
+        if (!Array.isArray(d.sessions)) throw new Error('missing sessions');
+        if (!confirm(`Replace current data with ${d.sessions.length} imported workouts?`)) return;
+        state = migrate({ sessions: d.sessions, base: d.base || {} }); save(); render();
+      } catch (err) { alert('Could not import: ' + err.message); }
+    });
+  }
+});
+
+// Refresh countdowns when the app comes back to the foreground.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tab === 'train') render(); });
+
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
