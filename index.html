@@ -44,11 +44,10 @@
         border:1px solid var(--line); border-radius:8px; padding:8px; width:100%; }
   input[type=number] { width:90px; text-align:right; }
   .hide { display:none; }
-  .body { width:100%; max-width:440px; display:block; margin:0 auto 6px; user-select:none; -webkit-user-select:none; }
-  .body .base { fill:#1f2430; stroke:#2f3646; stroke-width:1; }
-  .body .m path { fill:var(--mf,#2c3447); fill-opacity:var(--mo,1); stroke:#46506a; stroke-width:1; stroke-linejoin:round; transition:fill .15s; }
+  .body { width:100%; max-width:560px; display:block; margin:0 auto 6px; user-select:none; -webkit-user-select:none; }
+  .body .photo .m path { fill:var(--mf,#fff); fill-opacity:var(--mo,.04); stroke:rgba(255,255,255,.45); stroke-width:2.5; stroke-linejoin:round; transition:fill .15s; }
   .body .m[data-pick] { cursor:pointer; }
-  .body text { fill:var(--dim); font-size:11px; letter-spacing:.12em; text-anchor:middle; }
+  .body text { fill:var(--dim); font-size:30px; letter-spacing:.12em; text-anchor:middle; }
   .fb { display:flex; gap:8px; margin-top:10px; }
   .fb button { flex:1; font-size:13px; padding:8px; }
 </style>
@@ -123,40 +122,40 @@ const toLocalInput = ts => { const d = new Date(ts - new Date(ts).getTimezoneOff
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------- Body diagram ----------
-// Each figure is drawn in a 200x360 box (centre x=100). Left-side shapes are mirrored for the right side.
-const pair = d => `<path d="${d}"/><path d="${d}" transform="translate(200 0) scale(-1 1)"/>`;
-const BASE = `<circle cx="100" cy="26" r="15"/><rect x="93" y="40" width="14" height="12"/>
-  <path d="M68 56 Q100 48 132 56 L128 112 L124 168 L76 168 L72 112 Z"/>
-  ${pair('M56 60 L68 58 L64 112 L50 110 Z')}${pair('M50 112 L64 114 L58 168 L44 164 Z')}
-  ${pair('M75 168 L100 168 L97 346 L80 346 Z')}`;
-const DELT_IN = 'M63 57 Q68 55 72 58 L72 82 Q66 85 62 82 Z';   // front (front view) / rear (back view)
-const DELT_OUT = 'M55 60 Q59 56 63 57 L62 82 Q57 81 53 76 Z';  // side delt, visible from both views
-const ARM = 'M53 82 L68 86 L65 110 L51 108 Z';
-const FOREARM = 'M50 114 L64 116 L58 166 L45 162 Z';
-const CALF_B = 'M79 256 L97 256 Q98 300 92 340 L83 340 Q77 300 79 256 Z';
+// Zones are traced on body.png (front + back, 1536x1024 coordinates). Each shape is drawn for the viewer's left
+// side and mirrored about the body's centre line (front x=450, back x=1097) for the right side.
+const mirror = (d, axis) => `<path d="${d}"/><path d="${d}" transform="translate(${axis} 0) scale(-1 1)"/>`;
+const mf = d => mirror(d, 900), mb = d => mirror(d, 2194);
 const FRONT = {
-  chest: pair('M72 60 Q98 57 99 62 L99 88 Q85 97 72 86 Z'),
-  fdelts: pair(DELT_IN), sdelts: pair(DELT_OUT), biceps: pair(ARM), forearms: pair(FOREARM),
-  abs: `<path d="M87 92 L113 92 L111 150 L89 150 Z"/>`,
-  quads: pair('M76 172 L99 172 L96 248 L78 248 Z'),
-  calves: pair('M79 256 L96 256 L93 340 L82 340 Z'),
+  chest:    mf('M448 210 L405 204 L365 214 L348 245 L345 280 L365 297 L405 302 L448 296 Z'),
+  fdelts:   mf('M318 192 L330 188 L352 205 L348 250 L345 285 L310 282 L314 240 L316 210 Z'),
+  sdelts:   mf('M318 192 L305 205 L295 235 L292 272 L310 282 L314 240 L316 210 Z'),
+  biceps:   mf('M300 262 L335 288 L340 322 L330 360 L322 392 L262 392 L264 345 L276 300 Z'),
+  forearms: mf('M262 396 L322 396 L310 440 L302 508 L268 508 L260 450 Z'),
+  abs:      '<path d="M408 308 L492 308 L490 420 L478 442 L422 442 L410 420 Z"/>',
+  quads:    mf('M330 505 L437 510 L430 570 L420 620 L400 665 L390 700 L345 705 L322 690 L318 640 L318 570 Z'),
+  calves:   mf('M325 712 L388 712 L380 760 L365 820 L355 880 L347 960 L298 960 L297 900 L300 830 L305 780 Z'),
 };
 const BACK = {
-  upback: pair('M99 48 L84 52 L70 58 L76 80 L99 98 Z'),
-  lats: pair('M74 86 L99 104 L99 140 L83 136 L75 110 Z'),
-  rdelts: pair(DELT_IN), sdelts: pair(DELT_OUT), triceps: pair(ARM), forearms: pair(FOREARM),
-  lowback: pair('M84 142 L99 142 L99 168 L86 168 Z'),
-  glutes: pair('M76 170 L99 170 L99 205 Q84 213 76 200 Z'),
-  hams: pair('M77 209 L99 209 L96 250 L79 250 Z'),
-  calves: pair(CALF_B),
+  upback:   mb('M1096 138 L1050 152 L1008 175 L992 200 L998 235 L1006 275 L1040 292 L1096 322 Z'),
+  lats:     mb('M990 292 L1040 300 L1088 335 L1090 385 L1062 395 L1030 380 L1005 345 Z'),
+  rdelts:   mb('M1000 192 L953 191 L956 215 L955 243 L962 242 L975 262 L984 268 L1000 244 Z'),
+  sdelts:   mb('M953 191 L937 203 L931 220 L930 234 L931 250 L945 248 L955 243 L956 215 Z'),
+  triceps:  mb('M984 274 L968 300 L962 340 L958 385 L955 405 L905 405 L903 370 L909 320 L910 300 L913 283 L923 263 L931 250 L945 248 L962 242 Z'),
+  forearms: mb('M903 408 L955 408 L950 460 L940 515 L905 515 L900 460 Z'),
+  lowback:  mb('M1040 392 L1094 388 L1094 442 L1032 440 L1028 415 Z'),
+  glutes:   mb('M1000 455 L1094 448 L1096 545 L1075 562 L1040 566 L1010 540 L995 500 Z'),
+  hams:     mb('M965 568 L1030 568 L1080 574 L1080 605 L1062 640 L1042 680 L1028 705 L988 705 L978 660 L965 610 Z'),
+  calves:   mb('M990 712 L1025 720 L1032 770 L1028 810 L1010 845 L992 885 L988 930 L958 930 L952 880 L948 830 L945 790 L955 745 L975 715 Z'),
 };
 // styleFn(muscleId) -> inline style string; pickable adds tap targets.
 function bodySvg(styleFn, pickable) {
-  const fig = (shapes, dx, label) => `<g transform="translate(${dx} 0)"><g class="base">${BASE}</g>
-    ${Object.entries(shapes).map(([k, p]) =>
-      `<g class="m" data-muscle="${k}" ${pickable ? `data-pick="${k}"` : ''} style="${styleFn(k)}">${p}</g>`).join('')}
-    <text x="100" y="368">${label}</text></g>`;
-  return `<svg class="body" viewBox="0 0 400 376" role="img" aria-label="Body diagram">${fig(FRONT, 0, 'FRONT')}${fig(BACK, 200, 'BACK')}</svg>`;
+  const zones = shapes => Object.entries(shapes).map(([k, p]) =>
+    `<g class="m" data-muscle="${k}" ${pickable ? `data-pick="${k}"` : ''} style="${styleFn(k)}">${p}</g>`).join('');
+  return `<svg class="body" viewBox="240 0 1080 1064" role="img" aria-label="Body diagram">
+    <image href="body.png" width="1536" height="1024"/>
+    <g class="photo">${zones(FRONT)}${zones(BACK)}</g>
+    <text x="450" y="1052">FRONT</text><text x="1097" y="1052">BACK</text></svg>`;
 }
 // Selected muscles glow in the accent colour; stronger exertion = stronger fill.
 const logStyle = k => k in draft.muscles ? `--mf:var(--accent);--mo:${0.3 + 0.7 * draft.muscles[k] / 100}` : '';
@@ -192,7 +191,7 @@ function viewTrain() {
       <div class="bar"><i style="width:${s.never ? 100 : pct}%;background:${colorFor(s.ready)}"></i></div>${fb}</div>`;
   };
   const byM = Object.fromEntries(list.map(s => [s.m, s]));
-  const heat = bodySvg(k => byM[k] && !byM[k].never ? `--mf:${colorFor(byM[k].ready)};--mo:.85` : '', false);
+  const heat = bodySvg(k => byM[k] && !byM[k].never ? `--mf:${colorFor(byM[k].ready)};--mo:.6` : '', false);
   return `<h1>Train next</h1>${heat}
     <h2>Ready (${ready.length})</h2>${ready.map(item).join('') || '<div class="dim">Nothing fully recovered yet.</div>'}
     <h2>Recovering (${rec.length})</h2>${rec.map(item).join('') || '<div class="dim">Everything is recovered.</div>'}
