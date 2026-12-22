@@ -59,15 +59,15 @@
 <script>
 // ---------- Model ----------
 const MUSCLES = [
-  ['chest','Chest',72], ['lats','Lats',72], ['upback','Upper back / traps',60], ['fdelts','Front delts',48], ['sdelts','Side delts',48], ['rdelts','Rear delts',48],
-  ['biceps','Biceps',48], ['triceps','Triceps',48], ['forearms','Forearms',36], ['abs','Abs',36],
-  ['lowback','Lower back',72], ['glutes','Glutes',72], ['quads','Quads',84], ['hams','Hamstrings',84], ['calves','Calves',48]
+  ['chest','Chest',72], ['lats','Lats',72], ['upback','Upper back / traps',60], ['fdelts','Front delts',48], ['sdelts','Side delts',48],
+  ['biceps','Biceps',48], ['triceps','Triceps',48], ['forearms','Forearms',36],
+  ['lowback','Lower back',72], ['quads','Quads',84], ['hams','Hamstrings',84]
 ];
 const NAME = Object.fromEntries(MUSCLES.map(m => [m[0], m[1]]));
 const DEFAULT_BASE = Object.fromEntries(MUSCLES.map(m => [m[0], m[2]]));
 const H = 3600e3;
 const EXP = 0.7;        // recovery time grows sub-linearly with exertion
-const MIN_HOURS = 12;   // even a light session needs some recovery
+const MIN_HOURS = 24;   // even a light session needs some recovery
 const LEARN = 0.3;      // how fast feedback moves the base estimate
 
 // Predicted recovery hours for a muscle after training at `exertion` (0-100).
@@ -79,16 +79,8 @@ const impliedBase = (hours, exertion) => hours / Math.pow(exertion / 100, EXP);
 const KEY = 'recovery-tracker-v1';
 let state = load();
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.sessions) return migrate({ base: {}, ...s }); } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.sessions) return { base: {}, ...s }; } catch (e) {}
   return { sessions: [], base: {} };
-}
-// Older data had a single 'shoulders' group; split it into the three delt heads.
-function migrate(d) {
-  const DELTS = ['fdelts', 'sdelts', 'rdelts'];
-  const split = o => { if (o && 'shoulders' in o) { for (const k of DELTS) if (!(k in o)) o[k] = o.shoulders; delete o.shoulders; } };
-  for (const s of d.sessions) { split(s.muscles); split(s.fb); }
-  split(d.base);
-  return d;
 }
 function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
 const baseOf = m => state.base[m] ?? DEFAULT_BASE[m];
@@ -132,21 +124,16 @@ const FRONT = {
   sdelts:   mf('M318 192 L305 205 L295 235 L292 272 L310 282 L314 240 L316 210 Z'),
   biceps:   mf('M300 262 L335 288 L340 322 L330 360 L322 392 L262 392 L264 345 L276 300 Z'),
   forearms: mf('M262 396 L322 396 L310 440 L302 508 L268 508 L260 450 Z'),
-  abs:      '<path d="M408 308 L492 308 L490 420 L478 442 L422 442 L410 420 Z"/>',
   quads:    mf('M330 505 L437 510 L430 570 L420 620 L400 665 L390 700 L345 705 L322 690 L318 640 L318 570 Z'),
-  calves:   mf('M325 712 L388 712 L380 760 L365 820 L355 880 L347 960 L298 960 L297 900 L300 830 L305 780 Z'),
 };
 const BACK = {
   upback:   mb('M1096 138 L1050 152 L1008 175 L992 200 L998 235 L1006 275 L1040 292 L1096 322 Z'),
   lats:     mb('M990 292 L1040 300 L1088 335 L1090 385 L1062 395 L1030 380 L1005 345 Z'),
-  rdelts:   mb('M1000 192 L953 191 L956 215 L955 243 L962 242 L975 262 L984 268 L1000 244 Z'),
   sdelts:   mb('M953 191 L937 203 L931 220 L930 234 L931 250 L945 248 L955 243 L956 215 Z'),
   triceps:  mb('M984 274 L968 300 L962 340 L958 385 L955 405 L905 405 L903 370 L909 320 L910 300 L913 283 L923 263 L931 250 L945 248 L962 242 Z'),
   forearms: mb('M903 408 L955 408 L950 460 L940 515 L905 515 L900 460 Z'),
   lowback:  mb('M1040 392 L1094 388 L1094 442 L1032 440 L1028 415 Z'),
-  glutes:   mb('M1000 455 L1094 448 L1096 545 L1075 562 L1040 566 L1010 540 L995 500 Z'),
   hams:     mb('M965 568 L1030 568 L1080 574 L1080 605 L1062 640 L1042 680 L1028 705 L988 705 L978 660 L965 610 Z'),
-  calves:   mb('M990 712 L1025 720 L1032 770 L1028 810 L1010 845 L992 885 L988 930 L958 930 L952 880 L948 830 L945 790 L955 745 L975 715 Z'),
 };
 // styleFn(muscleId) -> inline style string; pickable adds tap targets.
 function bodySvg(styleFn, pickable) {
@@ -220,7 +207,7 @@ function viewHistory() {
     <div class="card"><div class="row"><div class="grow"><b>${new Date(s.ts).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></div>
       <button class="small" data-edit="${s.id}">Edit</button>
       <button class="small danger" data-del="${s.id}">Delete</button></div>
-      <div class="dim" style="margin-top:6px">${Object.entries(s.muscles).map(([m, e]) => `${esc(NAME[m] || m)} ${e}`).join(' · ')}</div></div>`).join('');
+      <div class="dim" style="margin-top:6px">${Object.entries(s.muscles).filter(([m]) => m in NAME).map(([m, e]) => `${esc(NAME[m])} ${e}`).join(' · ')}</div></div>`).join('');
   return `<h1>History</h1>${rows}`;
 }
 
@@ -270,7 +257,7 @@ document.addEventListener('click', e => {
   if (t.dataset.fb) return giveFeedback(t.dataset.fb, t.dataset.v);
   if (t.dataset.edit) {
     const s = state.sessions.find(x => x.id === t.dataset.edit);
-    if (s) { draft = { ts: s.ts, muscles: { ...s.muscles }, editId: s.id }; tab = 'log'; render(); window.scrollTo(0, 0); }
+    if (s) { draft = { ts: s.ts, muscles: Object.fromEntries(Object.entries(s.muscles).filter(([m]) => m in NAME)), editId: s.id }; tab = 'log'; render(); window.scrollTo(0, 0); }
     return;
   }
   if (t.id === 'cancel') { draft = { ts: Date.now(), muscles: {} }; tab = 'history'; render(); return; }
@@ -329,7 +316,7 @@ document.addEventListener('change', e => {
         const d = JSON.parse(txt);
         if (!Array.isArray(d.sessions)) throw new Error('missing sessions');
         if (!confirm(`Replace current data with ${d.sessions.length} imported workouts?`)) return;
-        state = migrate({ sessions: d.sessions, base: d.base || {} }); save(); render();
+        state = { sessions: d.sessions, base: d.base || {} }; save(); render();
       } catch (err) { alert('Could not import: ' + err.message); }
     });
   }
